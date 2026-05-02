@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Game Demo</title>
+
+    <style>
+        body {
+            background: #0f172a;
+            color: white;
+            font-family: Arial;
+            display: flex;
+        }
+
+        #left {
+            width: 260px;
+            padding: 15px;
+            border-right: 1px solid #333;
+        }
+
+        canvas {
+            background: #1e293b;
+            border-radius: 10px;
+        }
+
+        .alive {
+            color: #22c55e;
+        }
+
+        .dead {
+            color: #ef4444;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="left">
+        <h2>🎮 Stats</h2>
+        <p>Total: <span id="total">0</span></p>
+        <p>Alive: <span id="alive">0</span></p>
+        <p>Dead: <span id="dead">0</span></p>
+        <p>Wave: <span id="wave">1</span></p>
+        <p>Result: <span id="result">-</span></p>
+
+        <h3>🏆 Players</h3>
+        <ul id="leaderboard"></ul>
+        <p>Lobby Timer: <span id="timer">-</span></p>
+        <p>Status: <span id="status">Waiting...</span></p>
+        <p>Room: <span id="roomId">-</span></p>
+    </div>
+
+    <div style="flex:1; display:flex; justify-content:center; align-items:center;">
+        <canvas id="gameCanvas" width="700" height="450"></canvas>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+    <script>
+        const socket = io("http://localhost:3000");
+        socket.emit("JOIN_ROOM");
+
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        let players = {};
+        let enemies = {};
+        let flash = {};
+
+        function assignPlayers(serverPlayers) {
+            for (let id in players) {
+                if (!serverPlayers[id]) delete players[id];
+            }
+
+            for (let id in serverPlayers) {
+                if (!players[id]) {
+                    players[id] = {
+                        x: serverPlayers[id].x,
+                        y: serverPlayers[id].y,
+                        flash: false
+                    };
+                }
+
+                if (players[id].health && serverPlayers[id].health < players[id].health) {
+                    flash[id] = 5;
+                }
+
+                players[id] = { ...players[id], ...serverPlayers[id] };
+            }
+        }
+
+        function assignEnemies(serverEnemies) {
+            for (let id in enemies) {
+                if (!serverEnemies[id]) delete enemies[id];
+            }
+
+            for (let id in serverEnemies) {
+                if (!enemies[id]) {
+                    enemies[id] = {};
+                }
+                enemies[id] = { ...enemies[id], ...serverEnemies[id] };
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // players
+            for (let id in players) {
+                const p = players[id];
+
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+
+                if (!p.alive) {
+                    ctx.fillStyle = "#ef4444";
+                } else if (flash[id] > 0) {
+                    ctx.fillStyle = "#facc15";
+                    flash[id]--;
+                } else {
+                    ctx.fillStyle = "#22c55e";
+                }
+
+                ctx.fill();
+
+                // health bar
+                ctx.fillStyle = "#000";
+                ctx.fillRect(p.x - 10, p.y - 15, 20, 4);
+
+                ctx.fillStyle = "#22c55e";
+                ctx.fillRect(p.x - 10, p.y - 15, (p.health / 100) * 20, 4);
+            }
+
+
+            for (let id in enemies) {
+                const e = enemies[id];
+                if (!e.alive) continue;
+
+                ctx.beginPath();
+                ctx.arc(e.x, e.y, 6, 0, Math.PI * 2);
+                ctx.fillStyle = "#f97316";
+                ctx.fill();
+            }
+
+            requestAnimationFrame(draw);
+        }
+
+        draw();
+
+        socket.on("GAME_STATE_UPDATE", (data) => {
+            assignPlayers(data.players);
+            assignEnemies(data.enemies);
+
+            const total = Object.keys(data.players).length;
+            const alive = Object.values(data.players).filter(p => p.alive).length;
+
+            document.getElementById("total").innerText = total;
+            document.getElementById("alive").innerText = alive;
+            document.getElementById("dead").innerText = total - alive;
+
+            document.getElementById("wave").innerText = data.wave;
+
+            const board = document.getElementById("leaderboard");
+            board.innerHTML = "";
+
+            Object.entries(data.players).forEach(([id, p]) => {
+                const li = document.createElement("li");
+                li.innerText = id.slice(0, 6) + (p.alive ? " 🟢" : " 🔴");
+                board.appendChild(li);
+            });
+        });
+
+
+        socket.on("LOBBY_TIMER", (data) => {
+            document.getElementById("timer").innerText = data.remaining + "s";
+            document.getElementById("status").innerText = "Waiting for players...";
+        });
+
+
+        socket.on("GAME_START", () => {
+            document.getElementById("status").innerText = "Game Started!";
+            document.getElementById("timer").innerText = "0s";
+        });
+        socket.on("JOIN_SUCCESS", (data) => {
+            document.getElementById("roomId").innerText = data.roomId;
+        });
+
+
+        socket.on("GAME_END", (data) => {
+            document.getElementById("result").innerText = data.result;
+        });
+
+    </script>
+
+</body>
+
+</html>
